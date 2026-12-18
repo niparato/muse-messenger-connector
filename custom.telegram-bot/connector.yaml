@@ -1,0 +1,5 @@
+id: "custom.telegram-bot"
+title: "Telegram Bot"
+description: "Run your own Telegram bot as a chat bot: send and reply with text, photos, files and stickers, react, show typing, read chat info and the files users send, and set its webhook."
+include_in_prompt: true
+require_auth: true

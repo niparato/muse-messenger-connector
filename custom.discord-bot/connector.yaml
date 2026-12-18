@@ -1,0 +1,5 @@
+id: "custom.discord-bot"
+title: "Discord Bot"
+description: "Run your own Discord bot as a chat bot: answer slash commands, send and reply in channels and DMs, upload files, react, show typing, read user profiles and the files users send."
+include_in_prompt: true
+require_auth: true
