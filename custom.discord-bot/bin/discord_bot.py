@@ -11,19 +11,21 @@ Usage:
   discord_bot.py info                                          -> GET /users/@me (connection check)
   discord_bot.py reply <applicationId> <interactionToken> [ephemeral] < text
       -> edit the deferred answer (PATCH .../messages/@original); more text goes out as follow-ups
-  discord_bot.py send <channelId> [<replyToMessageId>] < text  -> POST /channels/{id}/messages
-  discord_bot.py upload <channelId> <path>                     -> POST /channels/{id}/messages with the file
+  discord_bot.py followup <applicationId> <interactionToken> [ephemeral] < text
+      -> follow-ups only (POST /webhooks/...), e.g. the unsent rest of a reply
+  discord_bot.py send <channelId> < text                       -> POST /channels/{id}/messages
   discord_bot.py dm <userId> < text                            -> open the DM channel, then send
+  discord_bot.py upload <channelId> <path>                     -> post a file from ~/workspace/outbox
   discord_bot.py typing <channelId>                            -> POST /channels/{id}/typing
-  discord_bot.py react <channelId> <messageId> <emoji>         -> PUT .../reactions/{emoji}/@me
   discord_bot.py profile <userId>                              -> GET /users/{id}
-  discord_bot.py file <attachmentUrl> <outputPath>             -> download from Discord's CDN
 """
+import http.client
 import json
 import mimetypes
 import os
-import shutil
+import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,11 +37,15 @@ from dynamic_credentials import add_surrogate_to_request
 API = "https://discord.com/api/v10"
 CREDENTIAL = "custom.discord-bot"
 HOSTS = ["discord.com"]
-CDN_HOSTS = {"cdn.discordapp.com", "media.discordapp.net"}
-CHUNK = 2000  # Discord's limit for message content
+LIMIT = 2000  # message content limit, measured in UTF-16 units to be safe with emoji
+OUTBOX = os.path.expanduser("~/workspace/outbox")
+MAX_WAIT = 30  # the longest 429 retry_after the helper waits out by itself
 # Discord may block HTTP clients whose User-Agent is not "DiscordBot (url, version)".
 USER_AGENT = "DiscordBot (custom.discord-bot, 1.0)"
 NO_PINGS = {"parse": []}  # text never turns into @everyone, role or user pings
+DIGITS = re.compile(r"[0-9]+")  # str.isdigit() would also pass "²" and full-width digits
+# A code fence: ``` at the start of a line (after up to 3 spaces), then the language name.
+FENCE = re.compile(r"[ ]{0,3}```([\w+#.-]{0,20})")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -47,14 +53,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise RuntimeError("redirect refused, verify the endpoint")
 
 
-def q(value):
-    return urllib.parse.quote(value, safe="")
+def safe_name(path):
+    """The file name as it goes into a multipart header (quotes and line breaks would break it)."""
+    return os.path.basename(path).replace('"', "_").replace("\r", "_").replace("\n", "_")
 
 
 def multipart(payload, path):
     """multipart/form-data body with payload_json and the file as files[0]."""
     boundary = uuid.uuid4().hex
-    filename = os.path.basename(path).replace('"', "_").replace("\r", "_").replace("\n", "_")
+    filename = safe_name(path)
     ctype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     with open(path, "rb") as f:
         data = f.read()
@@ -66,7 +73,7 @@ def multipart(payload, path):
 
 
 def request(method, url, payload=None, *, token=True, upload=None):
-    """Build a request; token=False for interaction webhooks and the CDN, which take no bot token."""
+    """Build a request; token=False for interaction webhooks, which take no bot token."""
     headers = {"User-Agent": USER_AGENT}
     if upload:
         data, headers["Content-Type"] = multipart(payload, upload)
@@ -81,7 +88,7 @@ def request(method, url, payload=None, *, token=True, upload=None):
 
 
 def parse(body):
-    """Discord answers JSON, or nothing at all (204) for typing and reactions."""
+    """JSON body, {} for an empty one (204 for typing), or the start of a body that is not JSON."""
     if not body.strip():
         return {}
     try:
@@ -90,36 +97,131 @@ def parse(body):
         return {"text": body[:500].decode("utf-8", "replace")}
 
 
-def send(req, save_to=None):
-    """Open the request and return (status, payload); status None means no answer came back."""
+def read_quietly(response):
     try:
-        with urllib.request.build_opener(NoRedirect()).open(req, timeout=60) as response:
-            if save_to is None:
+        return response.read()
+    except (OSError, http.client.HTTPException):
+        # The body only adds detail to an error report; the status code already says it failed.
+        return b""
+
+
+def send(make, attempts=3):
+    """Build the request with make() and open it; returns (status, payload).
+
+    status None means no answer came back, so a message may or may not have arrived;
+    payload["not_sent"] is True when it stopped before the request left (credential, local file).
+    A 429 is waited out and retried while Discord asks for at most MAX_WAIT seconds.
+    """
+    for attempt in range(attempts):
+        try:
+            req = make()
+        except (OSError, RuntimeError) as e:
+            return None, {"error": f"{type(e).__name__}: {e}", "not_sent": True}
+        try:
+            with urllib.request.build_opener(NoRedirect()).open(req, timeout=60) as response:
                 return response.status, parse(response.read())
-            with open(save_to, "wb") as f:
-                shutil.copyfileobj(response, f)
-                return response.status, {"saved_to": save_to, "bytes": f.tell()}
-    except urllib.error.HTTPError as e:
-        return e.code, parse(e.read())
-    except (OSError, RuntimeError) as e:
-        # Timeout, network or credential-helper failure: the request may or may not have arrived.
-        return None, {"error": f"{type(e).__name__}: {e}"}
+        except urllib.error.HTTPError as e:
+            payload = parse(read_quietly(e))
+            wait = payload.get("retry_after") if isinstance(payload, dict) else None
+            if e.code != 429 or not isinstance(wait, (int, float)) or wait > MAX_WAIT or attempt == attempts - 1:
+                return e.code, payload
+            time.sleep(wait)
+        except (OSError, RuntimeError, http.client.HTTPException) as e:
+            # Timeout, network or refused redirect: no full answer came back.
+            return None, {"error": f"{type(e).__name__}: {e}"}
 
 
 def ok(status):
     return status is not None and 200 <= status < 300
 
 
+def utf16(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def split_text(text, limit):
+    """[(start, reopen, piece)]: pieces of at most `limit` UTF-16 units.
+
+    start is where the piece's own text begins in `text`. reopen is the fence ("```python\\n")
+    put back in front when the piece starts inside a code block, so the unsent rest from a piece
+    is reopen + text[start:]. A piece ends after the last newline, else the last space, in the
+    second half of its window, and never between two backticks. A code block cut in two is closed
+    at the end of its piece and reopened, with its language, at the start of the next.
+    Code blocks are tracked by fence lines: ``` at the start of a line in `text`, so ``` inside
+    a line never counts, wherever a piece happens to begin.
+    Pieces of only spaces and newlines are dropped.
+    """
+    pieces, start, fence = [], 0, None  # fence: "```lang" of the code block we are in
+    while start < len(text):
+        reopen = fence + "\n" if fence else ""
+        room = limit - utf16(reopen) - 4  # 4 for the "\n```" that may close the piece
+        end, units = start, 0
+        while end < len(text):
+            units += 2 if ord(text[end]) > 0xFFFF else 1
+            if units > room:
+                break
+            end += 1
+        end = max(end, start + 1)  # always move on, however long the fence line is
+        if end < len(text):
+            for sep in ("\n", " "):
+                cut = text.rfind(sep, (start + end) // 2, end)
+                if cut >= 0:
+                    end = cut + 1
+                    break
+            else:
+                while end > start + 1 and text[end - 1] == "`" == text[end]:
+                    end -= 1
+        body = text[start:end]
+        line_starts = [i + 1 for i in range(start, end - 1) if text[i] == "\n"]
+        if start == 0 or text[start - 1] == "\n":
+            line_starts.insert(0, start)
+        for at in line_starts:
+            line_end = text.find("\n", at)
+            line = text[at:] if line_end < 0 else text[at:line_end]
+            found = FENCE.match(line)
+            if found and line.count("```") == 1:  # "```x```" opens and closes on one line
+                fence = None if fence else "```" + found.group(1)
+        if body.strip():
+            piece = reopen + body
+            if fence and end < len(text):
+                piece += ("" if body.endswith("\n") else "\n") + "```"
+            pieces.append((start, reopen, piece))
+        start = end
+    return pieces
+
+
 def send_text(make_request, text):
-    """Send text in 2000-character pieces; make_request(index, piece) builds each request."""
-    pieces = [text[i:i + CHUNK] for i in range(0, len(text), CHUNK)]
+    """Send text piece by piece; make_request(index, piece) builds each request.
+
+    On a failure the rest is not sent, and the result carries "unsent": the text from the failed
+    piece on (with its code fence reopened), the only part that may be sent again.
+    """
+    pieces = split_text(text, LIMIT)
     done = 0
-    for i, piece in enumerate(pieces):
-        status, payload = send(make_request(i, piece))
+    for i, (_, _, piece) in enumerate(pieces):
+        status, payload = send(lambda: make_request(i, piece))
         if not ok(status):
             break
         done += 1
-    return status, payload, {"sent": done, "chunks": len(pieces)}
+    progress = {"sent": done, "chunks": len(pieces)}
+    if done < len(pieces):
+        start, reopen, _ = pieces[done]
+        progress["unsent"] = reopen + text[start:]
+    return status, payload, progress
+
+
+def outbox_file(path):
+    """The real path of a file inside OUTBOX (a relative path is taken inside it), or None.
+
+    Uploads only come from OUTBOX, so a chat message cannot talk the bot into sending other VM files.
+    """
+    base, expanded = os.path.realpath(OUTBOX), os.path.expanduser(path)
+    real = os.path.realpath(expanded if os.path.isabs(expanded) else os.path.join(base, expanded))
+    try:
+        inside = os.path.commonpath([real, base]) == base
+    except ValueError:  # different drives on Windows: certainly not inside
+        return None
+    return real if inside and os.path.isfile(real) else None
 
 
 def read_text():
@@ -134,65 +236,60 @@ def usage(problem):
 
 
 def ids(*values):
-    """Discord ids (snowflakes) are digits only."""
-    return all(v.isdigit() for v in values)
+    """Discord ids (snowflakes) are ASCII digits only."""
+    return all(DIGITS.fullmatch(v) for v in values)
 
 
 def main(argv):
     cmd, args = (argv[1], argv[2:]) if len(argv) > 1 else ("", [])
     progress = None
-    if cmd in ("reply", "send", "dm"):
+    if cmd in ("reply", "followup", "send", "dm"):
         text = read_text()
-        if not text:
+        if not text.strip():
             return usage("send the text on stdin")
     if cmd == "info" and not args:
-        status, payload = send(request("GET", API + "/users/@me"))
-    elif cmd == "reply" and len(args) in (2, 3) and ids(args[0]) and args[1] \
+        status, payload = send(lambda: request("GET", API + "/users/@me"))
+    elif cmd in ("reply", "followup") and len(args) in (2, 3) and ids(args[0]) and args[1] \
             and (len(args) == 2 or args[2] == "ephemeral"):
-        base = f"{API}/webhooks/{args[0]}/{q(args[1])}"
+        base = f"{API}/webhooks/{args[0]}/{urllib.parse.quote(args[1], safe='')}"
 
         def make(i, piece):
             body = {"content": piece, "allowed_mentions": NO_PINGS}
-            if i == 0:  # the deferred "thinking..." answer becomes the first piece
+            if i == 0 and cmd == "reply":  # the deferred "thinking..." answer becomes the first piece
                 return request("PATCH", base + "/messages/@original", body, token=False)
             if len(args) == 3:  # follow-ups are public unless flagged, even after an ephemeral answer
                 body["flags"] = 64
             return request("POST", base, body, token=False)
         status, payload, progress = send_text(make, text)
-    elif cmd == "send" and len(args) in (1, 2) and ids(*args):
-        def make(i, piece):
-            body = {"content": piece, "allowed_mentions": NO_PINGS}
-            if i == 0 and len(args) == 2:
-                body["message_reference"] = {"message_id": args[1], "fail_if_not_exists": False}
-            return request("POST", f"{API}/channels/{args[0]}/messages", body)
-        status, payload, progress = send_text(make, text)
+        if cmd == "reply":  # false: "thinking..." is still showing, so the rest goes out with reply again
+            progress["original_edited"] = progress["sent"] > 0
+    elif cmd == "send" and len(args) == 1 and ids(args[0]):
+        status, payload, progress = send_text(
+            lambda i, piece: request("POST", f"{API}/channels/{args[0]}/messages",
+                                     {"content": piece, "allowed_mentions": NO_PINGS}), text)
     elif cmd == "dm" and len(args) == 1 and ids(args[0]):
-        status, payload = send(request("POST", API + "/users/@me/channels", {"recipient_id": args[0]}))
-        if ok(status):
+        status, payload = send(lambda: request("POST", API + "/users/@me/channels", {"recipient_id": args[0]}))
+        if ok(status) and isinstance(payload, dict) and payload.get("id"):
             channel = payload["id"]
             status, payload, progress = send_text(
                 lambda i, piece: request("POST", f"{API}/channels/{channel}/messages",
                                          {"content": piece, "allowed_mentions": NO_PINGS}), text)
+        elif ok(status):  # an answer without a channel id: nothing was sent, so do not report success
+            status, payload = None, {"error": "no DM channel id in Discord's answer", "not_sent": True}
     elif cmd == "upload" and len(args) == 2 and ids(args[0]):
-        if not os.path.isfile(args[1]):
-            return usage("not a file: " + args[1])
-        payload = {"content": "", "allowed_mentions": NO_PINGS,
-                   "attachments": [{"id": 0, "filename": os.path.basename(args[1])}]}
-        status, payload = send(request("POST", f"{API}/channels/{args[0]}/messages", payload, upload=args[1]))
+        path = outbox_file(args[1])
+        if path is None:
+            return usage("upload sends only files inside " + OUTBOX)
+        body = {"content": "", "allowed_mentions": NO_PINGS,
+                "attachments": [{"id": 0, "filename": safe_name(path)}]}
+        status, payload = send(lambda: request("POST", f"{API}/channels/{args[0]}/messages", body, upload=path))
     elif cmd == "typing" and len(args) == 1 and ids(args[0]):
-        status, payload = send(request("POST", f"{API}/channels/{args[0]}/typing"))
-    elif cmd == "react" and len(args) == 3 and ids(args[0], args[1]) and args[2]:
-        emoji = urllib.parse.quote(args[2], safe=":")  # a custom emoji is name:id
-        status, payload = send(request("PUT", f"{API}/channels/{args[0]}/messages/{args[1]}/reactions/{emoji}/@me"))
+        status, payload = send(lambda: request("POST", f"{API}/channels/{args[0]}/typing"))
     elif cmd == "profile" and len(args) == 1 and ids(args[0]):
-        status, payload = send(request("GET", f"{API}/users/{args[0]}"))
-    elif cmd == "file" and len(args) == 2:
-        parts = urllib.parse.urlsplit(args[0])
-        if parts.scheme != "https" or parts.hostname not in CDN_HOSTS:
-            return usage("only https attachment URLs on " + ", ".join(sorted(CDN_HOSTS)))
-        status, payload = send(request("GET", args[0], token=False), save_to=args[1])
+        status, payload = send(lambda: request("GET", f"{API}/users/{args[0]}"))
     else:
-        return usage("unknown command or wrong arguments: " + " ".join(argv[1:]))
+        # The arguments are not echoed: an interactionToken among them would end up in logs.
+        return usage(f"unknown command or wrong arguments: {cmd} ({len(args)} arguments)")
     result = {"status": status, "response": payload}
     if progress is not None:
         result.update(progress)

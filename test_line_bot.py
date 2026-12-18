@@ -99,15 +99,30 @@ class LineBotTest(unittest.TestCase):
         request = self.sent(["info"], body=b'{"displayName":"bot"}')
         self.assertEqual((request.full_url, request.get_method()), ("https://api.line.me/v2/bot/info", "GET"))
 
-    def test_content_is_saved_to_the_file(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "photo.jpg")
+    def test_content_is_saved_inside_received(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(line_bot, "RECEIVED", d):
+            path = os.path.realpath(os.path.join(d, "photo.jpg"))
             opener = Opener(b"\xff\xd8 jpeg bytes")
-            code, out = run(["content", "325708", path], opener)
+            code, out = run(["content", "325708", "photo.jpg"], opener)  # a bare name goes into RECEIVED
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(out)["response"], {"saved_to": path, "bytes": 13, "content_type": "image/jpeg"})
             self.assertEqual(Path(path).read_bytes(), b"\xff\xd8 jpeg bytes")
             self.assertEqual(opener.requests[0].full_url, "https://api-data.line.me/v2/bot/message/325708/content")
+
+    def test_usage_errors_do_not_echo_tokens(self):
+        err = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO("")), redirect_stdout(io.StringIO()), redirect_stderr(err):
+            self.assertEqual(line_bot.main(["line_bot.py", "mark-read", "SECRET-READ-TOKEN", "extra"]), 2)
+        self.assertNotIn("SECRET-READ-TOKEN", err.getvalue())
+
+    def test_content_is_never_saved_outside_received(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as elsewhere, \
+                mock.patch.object(line_bot, "RECEIVED", d):
+            for target in (os.path.join(elsewhere, "x.jpg"), os.path.join(d, "..", "x.jpg"), "~/.bashrc", ".", ".."):
+                opener = Opener()
+                self.assertEqual(run(["content", "325708", target], opener)[0], 2, target)
+                self.assertEqual(opener.requests, [], target)
+            self.assertEqual(os.listdir(elsewhere), [])
 
     def test_bad_input_sends_nothing(self):
         cases = [
@@ -134,6 +149,49 @@ class LineBotTest(unittest.TestCase):
                 mock.patch.object(sys, "stdin", None), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(line_bot.main(["line_bot.py", "reply", "TOKEN"]), 2)
         self.assertEqual(opener.requests, [])
+
+    def test_credential_failure_is_reported_as_not_sent(self):
+        def broken(request, provider, allowed_hosts):
+            raise RuntimeError("authd returned HTTP 404: missing credential")
+        opener = Opener()
+        with mock.patch.object(line_bot, "add_surrogate_to_request", broken):
+            code, out = run(["push", "U1"], opener, json.dumps(TWO[:1]))
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["response"],
+                         {"error": "RuntimeError: authd returned HTTP 404: missing credential", "not_sent": True})
+        self.assertEqual(opener.requests, [])
+
+    def test_content_still_being_prepared_saves_nothing(self):
+        class Preparing(Response):
+            status = 202
+        opener = Opener()
+        opener.open = lambda request, timeout: Preparing(b"")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(line_bot, "RECEIVED", d):
+            code, out = run(["content", "325708", "video.mp4"], opener)
+            self.assertEqual((code, json.loads(out)), (1, {"status": 202, "response": {}}))
+            self.assertEqual(os.listdir(d), [])
+
+    def test_broken_download_leaves_no_file(self):
+        class Broken(Response):
+            def read(self, *args):
+                if self.tell():
+                    raise ConnectionResetError("reset")
+                return super().read(4)
+        opener = Opener()
+        opener.open = lambda request, timeout: Broken(b"\xff\xd8 jpeg bytes")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(line_bot, "RECEIVED", d):
+            code, out = run(["content", "325708", os.path.join(d, "photo.jpg")], opener)
+            self.assertEqual((code, json.loads(out)["status"]), (1, None))
+            self.assertEqual(os.listdir(d), [])
+
+    def test_empty_success_body_and_unreadable_error_body(self):
+        self.assertEqual(json.loads(run(["mark-read", "READ"], Opener(b""))[1]), {"status": 200, "response": {}})
+
+        class Unreadable(io.BytesIO):
+            def read(self, *args):
+                raise TimeoutError("timed out")
+        error = urllib.error.HTTPError("https://api.line.me/v2/bot/info", 502, "Bad Gateway", {}, Unreadable())
+        self.assertEqual(json.loads(run(["info"], Opener(error=error))[1]), {"status": 502, "response": {}})
 
     def test_network_failure_reports_null_status(self):
         code, out = run(["push", "U1"], Opener(error=urllib.error.URLError("timed out")), json.dumps(TWO[:1]))

@@ -109,14 +109,28 @@ python3 ~/workspace/custom-connectors/custom.line-bot/bin/line_bot.py profile <u
 - メッセージの ID を指定して中身をファイルに保存する。保存した後は、そのファイルを開いて中身を見られる。読み取りのみで、LINE 側は何も変更しない。
 
 ```text
-python3 ~/workspace/custom-connectors/custom.line-bot/bin/line_bot.py content <messageId> <outputPath>
+python3 ~/workspace/custom-connectors/custom.line-bot/bin/line_bot.py content <messageId> <ファイル名>
 ```
+
+- 保存できるのは `~/workspace/received/` の中だけ。相対パス (名前だけも) はその中として扱い、無いフォルダは作る。ほかの場所は断る (チャットの相手から来たファイルで、VM のほかのファイルを上書きしないため)。
 
 - `response` から `saved_to`・`bytes`・`content_type` を読む。404 は ID の誤り、410 は相手が送信を取り消した時。
 
+- 202 は、大きい動画や音声を LINE がまだ準備している時。何も保存されないので、少し待ってから同じ命令をやり直す。
+
+- 取り出せるのは、メッセージの `message.contentProvider.type` が `line` の時だけ。`external` の時は、中身の URL が `message.contentProvider.originalContentUrl` にある。
+
+- LINE は送られた中身をしばらくすると消すので、届いたら早めに取り出す。読み取りなので、失敗したら何度やり直してもよい。
+
 ## エラーからの回復
 
-- `status` が null の時は、時間切れやネットワークの失敗で LINE の返事を受け取れていない (理由は `response` の `error`)。相手に届いている事があるので、送り直さず、プッシュにも切り替えない。送り直すと同じ返事が 2 通になる。
+- `status` が null の時は、LINE の返事を受け取れていない (理由は `response` の `error`)。
+
+- そのうち `response.not_sent` が true の時は、資格情報の取り出しなどで送る前に止まったので、何も届いていない。原因を直してから送り直してよい。
+
+- `not_sent` が無い時は、時間切れやネットワークの失敗で、相手に届いている事がある。送り直さず、プッシュにも切り替えない。送り直すと同じ返事が 2 通になる。
+
+- 読み取りの操作 (`info`・`profile`・`content`) は、何度やり直してもよい。
 
 - 初回の呼び出しの時間切れは、API の拒否ではなく中継側の詰まりのことがある。資格情報が間違っていると決める前に、無害な `info` の読み取りをもう一度試すこと。
 

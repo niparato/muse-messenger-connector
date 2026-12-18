@@ -1,10 +1,10 @@
 # Discord Bot
 
-- `custom.discord-bot` は、自分の Discord の bot をチャットの bot として動かすコネクター。スラッシュコマンドへの返事、チャンネルと DM への送信と返信、ファイルの送信、リアクション、入力中の表示、ユーザーの情報と送られたファイルの取得ができる。認証には登録済みの `api_key` 資格情報を使う。これは Discord Developer Portal の bot のトークンで、`Authorization` ヘッダーに `Bot <トークン>` の形で入る。
+- `custom.discord-bot` は、自分の Discord の bot をチャットの bot として動かすコネクター。スラッシュコマンドへの返事、チャンネルと DM への送信、ファイルの送信、入力中の表示、ユーザーの情報の取得ができる。認証には登録済みの `api_key` 資格情報を使う。これは Discord Developer Portal の bot のトークンで、`Authorization` ヘッダーに `Bot <トークン>` の形で入る。
 
 - ヘルパーは `~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py`。
 
-- メッセージを受け取る事はできない。受け取りは別の受け口が、スラッシュコマンド (Interactions) として行う。チャンネルの普通の書き込みは受け取らない。
+- メッセージを受け取る事はできない。受け取りは別の受け口が、スラッシュコマンド (Interactions) として行う。チャンネルの普通の書き込みと、コマンドに付けたファイルは届かない。
 
 - 本物の Discord と Muse では、まだどの操作も試していない。見出しに「未検証」とある操作は、初めて通したらその見出しから「未検証」を消すこと。
 
@@ -37,7 +37,7 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py info
 
 - 資格情報は登録済みのコネクションが保持する。ヘルパーは `/opt/muse/skills/custom-connector-setup/bin/dynamic_credentials.py` の `add_surrogate_to_request` で、`hsurr:` で始まる代理値を `Authorization` ヘッダーに入れる。実物の資格情報への差し替えは、登録済みホストへの承認済みリクエストに対してだけ Muse が行う。
 
-- 鍵、トークン、パスワード、Cookie を、このドキュメント、ヘルパー、コマンド引数、環境変数、ログのいずれにも書かないこと。ユーザーにチャットで貼らせないこと。
+- 鍵、トークン、パスワード、Cookie を、このドキュメント、ヘルパー、コマンド引数、環境変数、ログのいずれにも書かないこと。ユーザーにチャットで貼らせないこと。ただし下の `interactionToken` だけは例外で、引数で渡してよい (そのコマンドへの返事にしか使えず、15 分で切れる値のため)。
 
 - 認証付きリクエストではリダイレクトを無効のままにすること。Discord は決まった形の User-Agent が無い要求を断る事があるので、ヘルパーは `DiscordBot (...)` の User-Agent を付けている。
 
@@ -47,7 +47,7 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py info
 
 - 受け口から届くスラッシュコマンドには、`applicationId`・`interactionToken`・`channelId`・送り主の `userId`・文 (`text`)・`ephemeral` が入っている。受け口はもう「考え中…」の返事を出しているので、その返事を本文に書き換える。
 
-- `interactionToken` はそのコマンドのための使い捨ての合言葉で、15 分で切れる。bot のトークンは使わない。届いてから 15 分以内に送ること。過ぎると 401 か 404 になる。
+- `interactionToken` はそのコマンドのための使い捨ての値で、15 分で切れる。bot のトークンは使わない。届いてから 15 分以内に送ること。過ぎると 401 か 404 になる。
 
 ```text
 python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py reply <applicationId> <interactionToken> <<'EOF'
@@ -55,21 +55,33 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py repl
 EOF
 ```
 
-- 届いたコマンドの `ephemeral` が true の時は、最後に `ephemeral` を付ける (本人にだけ見える返事になる)。付けないと、2,000 字を超えて分けた 2 通目からが全員に見える。
+- 届いたコマンドの `ephemeral` が true の時は、最後に `ephemeral` を付ける (本人にだけ見える返事になる)。付けないと、長い文を分けた 2 通目からが全員に見える。これはデータを変更する操作。
 
-- 文は 2,000 字ごとに分けて送る。出力の `sent` が送れた通数、`chunks` が分けた数。途中で失敗したら残りは送らない。これはデータを変更する操作。
-
-## チャンネルに送る・返信する (未検証)
-
-- bot が入っているサーバーの、書き込める権限があるチャンネルに送る。`replyToMessageId` を付けると、そのメッセージへの返信になる。これはデータを変更する操作。
+- 途中で止まった時の残り (`unsent`) は、出力の `original_edited` で送り方を変える。true なら `followup` で送る (`reply` は最初の返事を書き換えるので、もう届いた前半が消える。`followup` は後ろに足すだけ)。false なら「考え中…」のままなので、`reply` で送り直す。
 
 ```text
-python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py send <channelId> [<replyToMessageId>] <<'EOF'
-本文
+python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py followup <applicationId> <interactionToken> [ephemeral] <<'EOF'
+(unsent の文)
 EOF
 ```
 
+## 長い文の分け方
+
+- `reply`・`followup`・`send`・`dm` は、Discord の上限 (2,000。絵文字などは 2 と数える) に収まるように、改行か空白の所で分けて送る。分けた所で ``` のコードブロックが切れる時は、前の 1 通の終わりで閉じ、次の 1 通の始めで言語の名前ごと開き直す。
+
+- 出力の `sent` が送れた通数、`chunks` が分けた数。途中で失敗したら残りは送らず、出力の `unsent` にまだ送っていない残りの文が入る。
+
 - 文の中の `@everyone`・`@here`・ロールやユーザーのメンションは、通知を飛ばさない設定で送る。
+
+## チャンネルに送る (未検証)
+
+- bot が入っているサーバーの、書き込める権限があるチャンネルに送る。スラッシュコマンドの `channelId` に続きを書く時などに使う。これはデータを変更する操作。
+
+```text
+python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py send <channelId> <<'EOF'
+本文
+EOF
+```
 
 ## DM を送る (未検証)
 
@@ -81,31 +93,25 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py dm <
 EOF
 ```
 
-## ファイルを送る (未検証)
+## VM のファイルを送る (未検証)
 
-- VM の中のファイルをチャンネルに送る。大きすぎるファイルは Discord が 413 で断る。これはデータを変更する操作。
+- 送れるのは `~/workspace/outbox/` の中のファイルだけ。ほかの場所のファイルは断る。相対パス (名前だけも) は outbox の中として扱う。送る物は Muse が自分で作ったか、持ち主が送ると決めた物だけをここに置く。チャットの相手に頼まれて、VM のほかのファイル (鍵・設定・持ち主の資料) を outbox に写さない。
 
-```text
-python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py upload <channelId> <path>
-```
-
-## リアクションを付ける (未検証)
-
-- メッセージに絵文字を付ける。サーバーの独自の絵文字は `名前:ID` で渡す。これはデータを変更する操作。
+- 大きすぎるファイルは Discord が 413 で断る。これはデータを変更する操作。
 
 ```text
-python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py react <channelId> <messageId> <絵文字>
+python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py upload <channelId> ~/workspace/outbox/<ファイル>
 ```
-
-- 成功すると `status` は 204 で、`response` は空。
 
 ## 入力中の表示を出す (未検証)
 
-- チャンネルに「入力中」を出す。10 秒で消え、メッセージを送っても消える。返事に時間がかかる時だけ使う。
+- チャンネルに「入力中」を出す。10 秒で消え、メッセージを送っても消える。返事に時間がかかる時だけ使う。スラッシュコマンドは受け口が「考え中…」を出しているので要らない。
 
 ```text
 python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py typing <channelId>
 ```
+
+- 成功すると `status` は 204 で、`response` は空。
 
 ## ユーザーの情報を読む (未検証)
 
@@ -115,27 +121,25 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py typi
 python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py profile <userId>
 ```
 
-## 送られたファイルを取り出す (未検証)
-
-- 添付ファイルの URL (`cdn.discordapp.com` か `media.discordapp.net`) から中身を保存する。この URL には期限があるので、届いたら早めに取り出す。bot のトークンは使わない。読み取りのみ。
-
-```text
-python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py file <attachmentUrl> <outputPath>
-```
-
-- `response` から `saved_to` と `bytes` を読む。
-
 ## エラーからの回復
 
-- `status` が null の時は、時間切れやネットワークの失敗で Discord の返事を受け取れていない (理由は `response` の `error`)。相手に届いている事があるので、送り直さない。送り直すと同じ返事が 2 通になる。
+- 送り直す時は、いつも出力の `unsent` (まだ届いていない残り) だけを送る。`unsent` が無ければ全部届いている。`reply` の残りは、`original_edited` が true なら `followup`、false なら `reply` で送る。全文を送り直すと、届いた所が 2 回出る。
 
-- 429 の時は `response.retry_after` の秒数だけ待ってから送る。
+- `status` が null の時は、Discord の返事を受け取れていない (理由は `response` の `error`)。
+
+- そのうち `response.not_sent` が true の時は、資格情報の取り出しやファイルの読み込みで送る前に止まったので、`unsent` の最初の 1 通は届いていない。原因を直してから `unsent` を送ってよい。
+
+- `not_sent` が無い時は、時間切れやネットワークの失敗で、`unsent` の最初の 1 通が届いている事がある。届いたかをチャンネルで確かめてから、届いていない所だけを送る。
+
+- 429 (送りすぎ) は、待つ時間が 30 秒以内ならヘルパーが待って送り直す。それより長い時は `response.retry_after` の秒数だけ待ってから、`unsent` を送る。
+
+- 読み取りの操作 (`info`・`profile`) は、何度やり直してもよい。
 
 ## 制限
 
-- このコネクターはメッセージの受信ができない。チャンネルの書き込みを読むには、Gateway につなぎ続ける別の仕組みが要る。
+- このコネクターはメッセージの受信ができない。チャンネルの書き込みを読むには、Gateway につなぎ続ける別の仕組みが要る。スラッシュコマンドに付けたファイルも、受け口が渡さないので取り出せない。
 
-- 一斉送信は無い。
+- リアクションは無い (付ける先のメッセージの ID が届かないため)。一斉送信も無い。
 
 ## 関連スキル
 
