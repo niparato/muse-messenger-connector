@@ -2,7 +2,7 @@
 
 # muse-messenger-connector
 
-### Muse で LINE・Telegram・Discord の bot を動かすコネクター
+### Muse で LINE・Telegram・Discord の bot を動かすコネクターやつ
 
 [![Python](https://img.shields.io/badge/Python-3-3776AB?style=flat&logo=python&logoColor=white)](#インストール)
 [![Meta Muse](https://img.shields.io/badge/Meta-Muse-0467DF?style=flat&logo=meta&logoColor=white)](#概要)
