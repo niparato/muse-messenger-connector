@@ -1,0 +1,5 @@
+id: "custom.line-bot"
+title: "LINE Bot"
+description: "Run your LINE Official Account as a chat bot: reply and send messages and stickers, mark as read, show typing, read profiles and the files users send."
+include_in_prompt: true
+require_auth: true
