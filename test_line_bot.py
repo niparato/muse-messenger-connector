@@ -135,6 +135,11 @@ class LineBotTest(unittest.TestCase):
             self.assertEqual(line_bot.main(["line_bot.py", "reply", "TOKEN"]), 2)
         self.assertEqual(opener.requests, [])
 
+    def test_network_failure_reports_null_status(self):
+        code, out = run(["push", "U1"], Opener(error=urllib.error.URLError("timed out")), json.dumps(TWO[:1]))
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out), {"status": None, "response": {"error": "URLError: <urlopen error timed out>"}})
+
     def test_expired_token_reports_400(self):
         body = io.BytesIO(b'{"message":"Invalid reply token"}')
         error = urllib.error.HTTPError("https://api.line.me/v2/bot/message/reply", 400, "Bad Request", {}, body)

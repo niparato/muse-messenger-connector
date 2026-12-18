@@ -64,6 +64,10 @@ def send(url, body=None, save_to=None):
             # The body only adds detail to the report; the status code already says it failed.
             payload = {}
         return e.code, payload
+    except (OSError, RuntimeError) as e:
+        # No answer from LINE (timeout, network, refused redirect, credential helper):
+        # status None tells the caller the message may or may not have been delivered.
+        return None, {"error": f"{type(e).__name__}: {e}"}
 
 
 def read_messages():
@@ -110,7 +114,7 @@ def main(argv):
     else:
         return usage("unknown command or wrong arguments: " + " ".join(argv[1:]))
     print(json.dumps({"status": status, "response": payload}, ensure_ascii=False))
-    return 0 if 200 <= status < 300 else 1
+    return 0 if status is not None and 200 <= status < 300 else 1
 
 
 if __name__ == "__main__":
