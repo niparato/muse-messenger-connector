@@ -1,2 +1,7 @@
 __pycache__/
 .build-work/
+node_modules/
+.wrangler/
+.dev.vars
+worker/wrangler.toml
+worker/wrangler.test.toml

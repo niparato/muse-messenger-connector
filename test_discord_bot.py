@@ -223,6 +223,16 @@ class DiscordBotTest(unittest.TestCase):
         (request,), _ = self.ok(["profile", "42"])
         self.assertEqual(summary(request), ("GET", API + "/users/42", None))
 
+    def test_register_puts_the_muse_command_with_the_bot_token(self):
+        for args, where in ((["register", "456"], "/applications/456/commands"),
+                            (["register", "456", "789"], "/applications/456/guilds/789/commands")):
+            (request,), _ = self.ok(args, "", (200, b'[{"id":"1","name":"muse"}]'))
+            self.assertEqual((request.get_method(), request.full_url), ("PUT", API + where))
+            self.assertEqual(request.get_header("Authorization"), SURROGATE)
+            (command,) = json.loads(request.data)
+            self.assertEqual((command["name"], command["options"][0]["name"]), ("muse", "text"))
+            self.assertNotIn("integration_types", command)  # the app's own install settings decide
+
     def test_bad_input_sends_nothing(self):
         cases = ((["send", "55"], ""), (["send", "55"], " \n\t"), (["send", "general"], "hi"),
                  (["send", "55", "77"], "hi"), (["profile", "１２３"], ""), (["typing", "5²"], ""),

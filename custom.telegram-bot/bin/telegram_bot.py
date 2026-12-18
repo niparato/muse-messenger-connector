@@ -23,6 +23,7 @@ Usage:
   telegram_bot.py file <fileId> <name|path>                -> getFile, then download into ~/workspace/received
   telegram_bot.py webhook-set <url> <secretFile>           -> setWebhook (secret_token read from the file)
   telegram_bot.py webhook-info                             -> getWebhookInfo
+  telegram_bot.py webhook-delete                           -> deleteWebhook (when stopping)
 """
 import http.client
 import json
@@ -316,6 +317,8 @@ def main(argv):
                                               "allowed_updates": ["message", "edited_message"]})
     elif cmd == "webhook-info" and not args:
         status, payload = call("getWebhookInfo", {})
+    elif cmd == "webhook-delete" and not args:
+        status, payload = call("deleteWebhook", {"drop_pending_updates": False})
     else:
         return usage(f"unknown command or wrong arguments: {cmd} ({len(args)} arguments)")
     result = {"status": status, "response": payload}

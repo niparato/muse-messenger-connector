@@ -1,0 +1,10 @@
+{
+  "worker_url": "",
+  "fetch_token": "",
+  "fetch_token_file": "~/.config/muse-messenger/fetch-token",
+  "sources": {
+    "line": {"type": "line", "owner_id": "", "allowed_ids": []},
+    "tg": {"type": "telegram", "owner_id": "", "allowed_ids": []},
+    "discord": {"type": "discord", "owner_id": "", "allowed_ids": [], "deny_text": "この bot は許可された人だけが使えます。"}
+  }
+}

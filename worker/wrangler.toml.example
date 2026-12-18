@@ -1,0 +1,14 @@
+name = "muse-messenger-connector"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+
+[vars]
+# SOURCES に入口名と種類 (line・telegram・discord) を JSON で書きます。使う物だけを残します。
+# 鍵の名前は入口名を大文字にし、- を _ に変えた SECRET_<NAME> です。
+SOURCES = '{"line":"line","tg":"telegram","discord":{"type":"discord","ephemeral":true}}'
+
+[[d1_databases]]
+binding = "DB"
+database_name = "muse-messenger-connector"
+# npx wrangler d1 create muse-messenger-connector が出した database_id に書き換えます。
+database_id = "00000000-0000-0000-0000-000000000000"

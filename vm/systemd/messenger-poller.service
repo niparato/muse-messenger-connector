@@ -1,0 +1,6 @@
+[Unit]
+Description=Muse messenger poller
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock -n /tmp/messenger-poller.lock /usr/bin/python3 {{VM_HOME}}/workspace/messenger/app/poller.py

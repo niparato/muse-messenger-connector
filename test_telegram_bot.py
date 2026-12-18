@@ -227,6 +227,8 @@ class TelegramBotTest(unittest.TestCase):
         self.assertEqual(body(request), {"url": "https://relay.example/in/tg", "secret_token": "s3cret-value",
                                          "allowed_updates": ["message", "edited_message"]})
         self.assertNotIn("s3cret", json.dumps(out))
+        (request,), _ = self.ok(["webhook-delete"], "", b'{"ok":true,"result":true}')
+        self.assertEqual((request.full_url, body(request)), (API + "deleteWebhook", {"drop_pending_updates": False}))
 
     def test_bad_input_sends_nothing(self):
         cases = ((["send", "5"], ""), (["send", "5", "abc"], "hi"), (["send", "5", "²"], "hi"),

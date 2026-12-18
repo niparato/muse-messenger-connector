@@ -143,6 +143,12 @@ python3 ~/workspace/custom-connectors/custom.telegram-bot/bin/telegram_bot.py we
 
 - `webhook-info` の `response.result` に、登録した URL・未配達の数・最後のエラーがある。
 
+- 使うのをやめる時は、`webhook-delete` で登録を外す。これはデータを変更する操作。
+
+```text
+python3 ~/workspace/custom-connectors/custom.telegram-bot/bin/telegram_bot.py webhook-delete
+```
+
 ## エラーからの回復
 
 - `send` を送り直す時は、いつも出力の `unsent` (まだ届いていない残り) だけを送る。`unsent` が無ければ全部届いている。全文を送り直すと、届いた所が 2 回出る。

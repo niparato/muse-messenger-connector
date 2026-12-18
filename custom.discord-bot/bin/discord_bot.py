@@ -18,6 +18,7 @@ Usage:
   discord_bot.py upload <channelId> <path>                     -> post a file from ~/workspace/outbox
   discord_bot.py typing <channelId>                            -> POST /channels/{id}/typing
   discord_bot.py profile <userId>                              -> GET /users/{id}
+  discord_bot.py register <applicationId> [<guildId>]          -> put the /muse slash command (setup)
 """
 import http.client
 import json
@@ -43,6 +44,11 @@ MAX_WAIT = 30  # the longest 429 retry_after the helper waits out by itself
 # Discord may block HTTP clients whose User-Agent is not "DiscordBot (url, version)".
 USER_AGENT = "DiscordBot (custom.discord-bot, 1.0)"
 NO_PINGS = {"parse": []}  # text never turns into @everyone, role or user pings
+# /muse <text>. integration_types and contexts are left out on purpose: Discord then uses the
+# install contexts the app is set up for, while asking for user install (1) on a server-only
+# app is refused with 400.
+MUSE_COMMAND = {"name": "muse", "type": 1, "description": "Muse に送る",
+                "options": [{"type": 3, "name": "text", "description": "送る文", "required": True}]}
 DIGITS = re.compile(r"[0-9]+")  # str.isdigit() would also pass "²" and full-width digits
 # A code fence: ``` at the start of a line (after up to 3 spaces), then the language name.
 FENCE = re.compile(r"[ ]{0,3}```([\w+#.-]{0,20})")
@@ -287,6 +293,10 @@ def main(argv):
         status, payload = send(lambda: request("POST", f"{API}/channels/{args[0]}/typing"))
     elif cmd == "profile" and len(args) == 1 and ids(args[0]):
         status, payload = send(lambda: request("GET", f"{API}/users/{args[0]}"))
+    elif cmd == "register" and len(args) in (1, 2) and ids(*args):
+        # A guild command works at once in that one server; a global one can take a while to show up.
+        where = f"/applications/{args[0]}" + (f"/guilds/{args[1]}" if len(args) == 2 else "") + "/commands"
+        status, payload = send(lambda: request("PUT", API + where, [MUSE_COMMAND]))
     else:
         # The arguments are not echoed: an interactionToken among them would end up in logs.
         return usage(f"unknown command or wrong arguments: {cmd} ({len(args)} arguments)")

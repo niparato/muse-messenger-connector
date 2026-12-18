@@ -31,6 +31,16 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py info
 
 - 出力は `status` と `response` を持つ JSON。`status` が 200 なら、`response.username` が bot の名前。
 
+## スラッシュコマンドを登録する (最初の 1 回)
+
+- 受け口が受け取るのは `/muse <文>` のスラッシュコマンド。登録は最初の 1 回でよい。サーバーの ID を付けると、そのサーバーですぐ使える。付けないとどこでも使えるが、出るまでに時間がかかる事がある。
+
+```text
+python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py register <applicationId> [<guildId>]
+```
+
+- `status` が 200 で、`response` に `muse` のコマンドがあれば登録できている。
+
 ## 資格情報の扱い
 
 - 資格情報は登録済みのコネクションが保持する。ヘルパーは `/opt/muse/skills/custom-connector-setup/bin/dynamic_credentials.py` の `add_surrogate_to_request` で、`hsurr:` で始まる代理値を `Authorization` ヘッダーに入れる。実物の資格情報への差し替えは、登録済みホストへの承認済みリクエストに対してだけ Muse が行う。

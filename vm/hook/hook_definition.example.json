@@ -1,0 +1,10 @@
+{
+  "id": "messenger_new_event",
+  "script_path": "~/hooks/scripts/messenger_new_event.sh",
+  "prompt": "<vm/hook/hook_prompt.md の本文をそのまま入れる>",
+  "poll_interval_secs": 30,
+  "script_timeout_secs": 60,
+  "delivery": [
+    {"surface": "side_chat", "to": "{{DELIVERY_CHAT_ID}}"}
+  ]
+}
