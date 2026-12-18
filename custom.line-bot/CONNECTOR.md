@@ -6,8 +6,6 @@
 
 - メッセージを受け取る事はできない。受け取りと Webhook の署名の確認は、別の受け口が行う。
 
-- 本物の LINE と Muse では、まだどの操作も試していない。見出しに「未検証」とある操作は、初めて通したらその見出しから「未検証」を消すこと。
-
 ## 接続
 
 - 接続は `credentials.request_api_access` で、次の内容で登録した。再接続のときは同じ内容を使うこと:
@@ -52,7 +50,7 @@ python3 ~/workspace/custom-connectors/custom.line-bot/bin/line_bot.py info
 3. `reply` で返す。`replyToken` は届いてから 1 分以内に 1 回だけ使える。
 4. `reply` が `status` 400 と `Invalid reply token` を返した時だけ、同じメッセージを `push` でその送り主に送る。
 
-## 返信する・送る (未検証)
+## 返信する・送る
 
 - `reply` は届いたメッセージの `replyToken` で返す。無料で、プッシュの送信枠を使わない。`push` は userId を指定して送る。チャネルの送信枠を 1 通使う。どちらもデータを変更する操作。
 
@@ -76,7 +74,7 @@ EOF
 
 - `push` を使うのは、届いたメッセージの送り主に `reply` で返せない時。それ以外の人に送る時は、先に持ち主に確かめる。
 
-## 既読を付ける (未検証)
+## 既読を付ける
 
 - 届いたメッセージの `markAsReadToken` で、そのメッセージまでを既読にする。トークンに期限は無い。LINE Official Account Manager の応答設定で「チャット」がオンの時だけ効く (オフの時は LINE が自動で既読にする)。これはデータを変更する操作。
 
@@ -84,7 +82,7 @@ EOF
 python3 ~/workspace/custom-connectors/custom.line-bot/bin/line_bot.py mark-read <markAsReadToken>
 ```
 
-## 入力中の表示を出す (未検証)
+## 入力中の表示を出す
 
 - 1 対 1 のトークに、入力中のアニメーションを出す。秒数は 5・10・15 … 60 のどれか。返事を送るか、秒数が過ぎると消える。相手がトーク画面を開いている時だけ見える。グループには出せない。これはデータを変更する操作。
 
@@ -94,7 +92,7 @@ python3 ~/workspace/custom-connectors/custom.line-bot/bin/line_bot.py loading <u
 
 - 受け付けると `status` は 202。
 
-## 相手のプロフィールを読む (未検証)
+## 相手のプロフィールを読む
 
 - 相手の表示名・アイコンの URL・ステータスメッセージ・言語を読む。読めるのは、友だちに追加した人か、メッセージを送ってきた人 (ブロックした人を除く)。読み取りのみ。
 
@@ -104,7 +102,7 @@ python3 ~/workspace/custom-connectors/custom.line-bot/bin/line_bot.py profile <u
 
 - `response` から `displayName` などを読む。
 
-## 送られた画像・動画・音声・ファイルを取り出す (未検証)
+## 送られた画像・動画・音声・ファイルを取り出す
 
 - メッセージの ID を指定して中身をファイルに保存する。保存した後は、そのファイルを開いて中身を見られる。読み取りのみで、LINE 側は何も変更しない。
 

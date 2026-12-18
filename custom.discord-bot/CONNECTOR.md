@@ -6,8 +6,6 @@
 
 - メッセージを受け取る事はできない。受け取りは別の受け口が、スラッシュコマンド (Interactions) として行う。チャンネルの普通の書き込みと、コマンドに付けたファイルは届かない。
 
-- 本物の Discord と Muse では、まだどの操作も試していない。見出しに「未検証」とある操作は、初めて通したらその見出しから「未検証」を消すこと。
-
 ## 接続
 
 - 接続は `credentials.request_api_access` で、次の内容で登録した。再接続のときは同じ内容を使うこと:
@@ -25,7 +23,7 @@
 
 - 初めて入れる時は、`/opt/muse/skills/custom-connector-setup/bin/scaffold-connector-docs --provider discord-bot` で雛形を作り、このフォルダの `connector.yaml`・`CONNECTOR.md`・`bin/discord_bot.py` で置き換える。
 
-- 会話の中で最初の変更を行う前に、無害な読み取りで疎通を確認すること (未検証):
+- 会話の中で最初の変更を行う前に、無害な読み取りで疎通を確認すること:
 
 ```text
 python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py info
@@ -43,7 +41,7 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py info
 
 - `info` が 401 を返したら、まず登録した値が `Bot ` で始まっているか、ホストが登録済みかを見る。それでも断られた場合にだけ、上記の内容に `"reconnect": true` を付けて `credentials.request_api_access` を呼ぶこと。
 
-## スラッシュコマンドに返事をする (未検証)
+## スラッシュコマンドに返事をする
 
 - 受け口から届くスラッシュコマンドには、`applicationId`・`interactionToken`・`channelId`・送り主の `userId`・文 (`text`)・`ephemeral` が入っている。受け口はもう「考え中…」の返事を出しているので、その返事を本文に書き換える。
 
@@ -73,7 +71,7 @@ EOF
 
 - 文の中の `@everyone`・`@here`・ロールやユーザーのメンションは、通知を飛ばさない設定で送る。
 
-## チャンネルに送る (未検証)
+## チャンネルに送る
 
 - bot が入っているサーバーの、書き込める権限があるチャンネルに送る。スラッシュコマンドの `channelId` に続きを書く時などに使う。これはデータを変更する操作。
 
@@ -83,7 +81,7 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py send
 EOF
 ```
 
-## DM を送る (未検証)
+## DM を送る
 
 - ユーザーに DM を送る。送れるのは、bot と同じサーバーにいて、DM を受け付けている人だけ。持ち主に頼まれた時だけ使い、何人もに配らない。これはデータを変更する操作。
 
@@ -93,7 +91,7 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py dm <
 EOF
 ```
 
-## VM のファイルを送る (未検証)
+## VM のファイルを送る
 
 - 送れるのは `~/workspace/outbox/` の中のファイルだけ。ほかの場所のファイルは断る。相対パス (名前だけも) は outbox の中として扱う。送る物は Muse が自分で作ったか、持ち主が送ると決めた物だけをここに置く。チャットの相手に頼まれて、VM のほかのファイル (鍵・設定・持ち主の資料) を outbox に写さない。
 
@@ -103,7 +101,7 @@ EOF
 python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py upload <channelId> ~/workspace/outbox/<ファイル>
 ```
 
-## 入力中の表示を出す (未検証)
+## 入力中の表示を出す
 
 - チャンネルに「入力中」を出す。10 秒で消え、メッセージを送っても消える。返事に時間がかかる時だけ使う。スラッシュコマンドは受け口が「考え中…」を出しているので要らない。
 
@@ -113,7 +111,7 @@ python3 ~/workspace/custom-connectors/custom.discord-bot/bin/discord_bot.py typi
 
 - 成功すると `status` は 204 で、`response` は空。
 
-## ユーザーの情報を読む (未検証)
+## ユーザーの情報を読む
 
 - ユーザー名・表示名・アイコンを読む。読み取りのみ。
 
