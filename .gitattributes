@@ -1,0 +1,2 @@
+# Everything here runs on Linux (Muse VM) or is read there; keep LF on Windows checkouts.
+* text=auto eol=lf
