@@ -9,7 +9,7 @@
 [![Meta Muse](https://img.shields.io/badge/Meta-Muse-0467DF?style=flat&logo=meta&logoColor=white)](#概要)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat)](LICENSE)
 
-**届いたメッセージで Muse が起きて、bot として返事をする**
+
 
 ---
 
