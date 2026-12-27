@@ -88,7 +88,7 @@ export default {
     if (req.method === 'GET' && path === '/pending') {
       if (!bearer(req, env.FETCH_TOKEN)) return json({ error: 'unauthorized' }, 401);
       const params = new URL(req.url).searchParams;
-      let query = env.DB.prepare('SELECT * FROM events ORDER BY ts, key LIMIT 100');
+      let query = env.DB.prepare('SELECT * FROM events ORDER BY ts, length(key), key LIMIT 100');
       if (params.has('sources')) {
         const names = params.get('sources').split(',');
         if (names.length > 50 || names.some(name => !/^[a-z0-9-]{1,32}$/.test(name))) {
@@ -96,7 +96,7 @@ export default {
         }
         const placeholders = names.map(() => '?').join(',');
         query = env.DB.prepare(
-          `SELECT * FROM events WHERE source IN (${placeholders}) ORDER BY ts, key LIMIT 100`
+          `SELECT * FROM events WHERE source IN (${placeholders}) ORDER BY ts, length(key), key LIMIT 100`
         ).bind(...names);
       }
       const { results } = await query.all();
@@ -163,6 +163,9 @@ export default {
         if (e.type !== 'message' || !userId || !m.id || !m.type) continue;
         const event = {
           userId,
+          sourceType: e.source?.type ?? null,
+          ...(e.source?.groupId ? { groupId: e.source.groupId } : {}),
+          ...(e.source?.roomId ? { roomId: e.source.roomId } : {}),
           text: describe(m),
           timestamp: e.timestamp || null,
           messageId: m.id,
@@ -187,6 +190,7 @@ export default {
       const text = typeof m.text === 'string' ? m.text : typeof m.caption === 'string' ? m.caption :
         [labels[type], type === 'sticker' ? m.sticker.emoji :
           type === 'document' ? m.document.file_name : ''].filter(Boolean).join(' ');
+      const timestamp = payload.edited_message ? m.edit_date ?? m.date : m.date;
       const event = {
         updateId: payload.update_id ?? null,
         chatId: m.chat?.id ?? null,
@@ -198,7 +202,7 @@ export default {
         text,
         message: m,
         edited: !!payload.edited_message,
-        timestamp: m.date == null ? null : m.date * 1000,
+        timestamp: timestamp == null ? null : timestamp * 1000,
       };
       const stored = await save(env.DB, name + ':u_' + payload.update_id, name, kind, event.fromId, event, m.message_id);
       return json({ status: 'ok', stored });
@@ -207,7 +211,14 @@ export default {
     if (payload.type !== 2) return json({ error: 'unsupported interaction' }, 400);
     const user = payload.member?.user || payload.user || {};
     const options = payload.data?.options || [];
-    const strings = options.filter(o => typeof o.value === 'string');
+    const strings = [];
+    function collect(options) {
+      for (const option of options) {
+        if (typeof option.value === 'string') strings.push(option);
+        if (Array.isArray(option.options)) collect(option.options);
+      }
+    }
+    collect(options);
     const text = strings.find(o => o.name === 'text')?.value ?? strings.map(o => o.value).join(' ');
     const ephemeral = config?.ephemeral === true;
     const event = {

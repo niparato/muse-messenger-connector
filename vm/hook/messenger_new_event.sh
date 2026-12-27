@@ -8,7 +8,7 @@ STATE_DIR="$HOME/hooks/state"
 STATE="$STATE_DIR/messenger_woken_ids.txt"
 CHECK="$HOME/workspace/messenger/app/hook_check.py"
 mkdir -p "$STATE_DIR"
-exec 9>"$STATE_DIR/messenger_hook.lock"
+exec 9>>"$STATE_DIR/messenger_hook.lock"
 if ! flock -n 9; then
   silent "another hook poll is running" '{}'
   exit 0

@@ -9,6 +9,7 @@ from contextlib import closing
 import json
 import os
 import sqlite3
+import tempfile
 from pathlib import Path
 
 import store
@@ -33,8 +34,16 @@ def main():
         woken = {str(i) for i, _ in new} if args.commit else set(filter(None, args.commit_ids.split(',')))
         os.makedirs(os.path.dirname(os.path.abspath(args.state)), exist_ok=True)
         # Only still-pending rows are kept, so the file never grows past the queue.
-        with open(args.state, 'w', encoding='utf-8') as f:
-            f.writelines(str(i) + '\n' for i, _ in rows if str(i) in old or str(i) in woken)
+        fd, temp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(args.state)), prefix='.woken-')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+                f.writelines(str(i) + '\n' for i, _ in rows if str(i) in old or str(i) in woken)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp, args.state)
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
     print(json.dumps({'new_ids':[i for i, _ in new], 'sources':list(dict.fromkeys(s for _, s in new)), 'pending':len(rows)}))
 
 if __name__ == '__main__': main()

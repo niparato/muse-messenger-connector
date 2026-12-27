@@ -228,6 +228,95 @@ def main():
     return 1 if failed else 0
 
 
+class RegressionTest(unittest.TestCase):
+    def test_telegram_nested_replies_and_sender_chat(self):
+        from unittest.mock import patch
+        import poller
+        cfg = {'worker_url': 'http://example', 'fetch_token': 'token', 'sources': {'tg': {'type': 'telegram', 'owner_id': '1', 'allowed_ids': ['2']}}}
+        event = {'fromId': 1, 'message': {'from': {'id': 1}, 'reply_to_message': {'message_id': 4, 'from': {'id': 2}, 'reply_to_message': {'message_id': 3, 'from': {'id': 9}, 'text': 'secret'}, 'quote': {'text': 'secret'}}, 'external_reply': {'message_id': 8, 'text': 'secret'}, 'forward_origin': {'secret': 'forwarded'}}}
+        items = [{'key': 'a', 'source': 'tg', 'type': 'telegram', 'event': event}, {'key': 'b', 'source': 'tg', 'type': 'telegram', 'event': {'fromId': 1, 'message': {'sender_chat': {'id': 10}}}}]
+        with patch.object(poller, 'load_config', return_value=cfg), patch.object(poller, 'request_json', side_effect=[items, {}]), patch.object(poller.store, 'enqueue', return_value=(1, True)) as enqueue, patch.object(poller.store, 'record_waiting') as waiting:
+            self.assertEqual(poller.main(), 0)
+            self.assertEqual(enqueue.call_count, 1)
+            message = enqueue.call_args.args[5]['message']
+            self.assertEqual(message['reply_to_message']['reply_to_message'], {'message_id': 3})
+            self.assertNotIn('quote', message['reply_to_message'])
+            self.assertEqual(message['external_reply'], {'message_id': 8})
+            self.assertEqual(message['forward_origin'], {'secret': 'forwarded'})
+            waiting.assert_called_once_with('tg', '')
+
+    def test_telegram_reply_to_this_bot(self):
+        from unittest.mock import patch
+        import poller
+        def quoted(chat_type):
+            message = {'chat': {'type': chat_type}, 'quote': {'text': 'q'}, 'reply_to_message': {'message_id': 5, 'from': {'id': 77, 'is_bot': True}, 'text': 'answer'}}
+            cfg = {'worker_url': 'http://example', 'fetch_token': 'token', 'sources': {'tg': {'type': 'telegram', 'owner_id': '1'}}}
+            items = [{'key': 'a', 'source': 'tg', 'type': 'telegram', 'event': {'fromId': 1, 'message': message}}]
+            with patch.object(poller, 'load_config', return_value=cfg), patch.object(poller, 'request_json', side_effect=[items, {}]), patch.object(poller.store, 'enqueue', return_value=(1, True)):
+                self.assertEqual(poller.main(), 0)
+            return message
+        private, group = quoted('private'), quoted('supergroup')
+        self.assertEqual((private['quote'], private['reply_to_message']['text']), ({'text': 'q'}, 'answer'))
+        self.assertEqual((group.get('quote'), group['reply_to_message']), (None, {'message_id': 5}))
+
+    def test_mismatch_retries_without_ack(self):
+        from unittest.mock import patch
+        import poller
+        cfg = {'worker_url': 'http://example', 'fetch_token': 'token', 'sources': {'bad': {'type': 'line'}, 'good': {'type': 'line', 'owner_id': '42'}}}
+        bad = {'key': 'bad-key', 'source': 'bad', 'type': 'telegram', 'event': {}}
+        good = {'key': 'good-key', 'source': 'good', 'type': 'line', 'event': {'userId': '42'}}
+        with patch.object(poller, 'load_config', return_value=cfg), patch.object(poller, 'request_json', side_effect=[[bad], [good], {}]) as request, patch.object(poller.store, 'enqueue', return_value=(1, True)):
+            self.assertEqual(poller.main(), 0)
+            self.assertIn('sources=good', request.call_args_list[1].args[0])
+            self.assertEqual(request.call_args_list[2].kwargs['body'], {'keys': ['good-key']})
+
+    def test_reloaded_permission_is_used(self):
+        from unittest.mock import patch
+        import poller
+        initial = {'worker_url': 'http://example', 'fetch_token': 'token', 'sources': {'line': {'type': 'line', 'owner_id': '42'}}}
+        changed = {'worker_url': 'http://example', 'fetch_token': 'token', 'sources': {'line': {'type': 'line', 'owner_id': 'other'}}}
+        items = [{'key': 'a', 'source': 'line', 'type': 'line', 'event': {'userId': '42'}}]
+        with patch.object(poller, 'load_config', side_effect=[initial, changed]), patch.object(poller, 'request_json', side_effect=[items, {}]), patch.object(poller.store, 'enqueue') as enqueue, patch.object(poller.store, 'record_waiting') as waiting:
+            self.assertEqual(poller.main(), 0)
+            enqueue.assert_not_called()
+            waiting.assert_called_once_with('line', '42')
+
+    def test_unrequested_and_keyless_are_not_acked_or_retried(self):
+        from unittest.mock import patch
+        import poller
+        cfg = {'worker_url': 'http://example', 'fetch_token': 'token', 'sources': {'line': {'type': 'line'}}}
+        items = [{'source': 'line', 'type': 'line'}, {'key': 'x', 'source': 'other', 'type': 'line'}]
+        with patch.object(poller, 'load_config', return_value=cfg), patch.object(poller, 'request_json', return_value=items) as request:
+            self.assertEqual(poller.main(), 0)
+            self.assertEqual(request.call_count, 1)
+
+    def test_reload_failure_does_not_ack(self):
+        from unittest.mock import patch
+        import poller
+        cfg = {'worker_url': 'http://example', 'fetch_token': 'token', 'sources': {'line': {'type': 'line'}}}
+        with patch.object(poller, 'load_config', side_effect=[cfg, ValueError()]), patch.object(poller, 'request_json', return_value=[{'key': 'x', 'source': 'line', 'type': 'line'}]) as request:
+            self.assertEqual(poller.main(), 1)
+            self.assertEqual(request.call_count, 1)
+
+    def test_allowed_without_owner_and_empty_sender_denied(self):
+        from unittest.mock import patch
+        import poller
+        cfg = {'worker_url': 'http://example', 'fetch_token': 'token', 'sources': {'line': {'type': 'line', 'owner_id': '', 'allowed_ids': ['42', '']}}}
+        items = [{'key': 'a', 'source': 'line', 'type': 'line', 'event': {'userId': '42'}}, {'key': 'b', 'source': 'line', 'type': 'line', 'event': {}}]
+        with patch.object(poller, 'load_config', return_value=cfg), patch.object(poller, 'request_json', side_effect=[items, {}]), patch.object(poller.store, 'enqueue', return_value=(1, True)) as enqueue, patch.object(poller.store, 'record_waiting') as waiting:
+            self.assertEqual(poller.main(), 0)
+            self.assertEqual(enqueue.call_count, 1)
+            waiting.assert_called_once_with('line', '')
+
+    def test_store_failure_returns_one(self):
+        from unittest.mock import patch
+        import poller
+        cfg = {'worker_url': 'http://example', 'fetch_token': 'token', 'sources': {'line': {'type': 'line', 'owner_id': '42'}}}
+        items = [{'key': 'a', 'source': 'line', 'type': 'line', 'event': {'userId': '42'}}]
+        with patch.object(poller, 'load_config', return_value=cfg), patch.object(poller, 'request_json', return_value=items), patch.object(poller.store, 'enqueue', side_effect=OSError):
+            self.assertEqual(poller.main(), 1)
+
+
 class PollerTest(unittest.TestCase):
     def test_existing_cases(self):
         self.assertEqual(main(), 0)

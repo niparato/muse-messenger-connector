@@ -5,6 +5,7 @@ import getpass
 import os
 import re
 import secrets
+import tempfile
 
 
 def main():
@@ -26,7 +27,7 @@ def main():
     if args.command == 'path':
         print(path)
         return 0
-    if args.command == 'new' and not args.force and os.path.exists(path):
+    if args.command == 'new' and not args.force and os.path.lexists(path):
         print('already exists (use --force to replace): ' + path)
         return 1
     try:
@@ -39,13 +40,21 @@ def main():
                 return 1
         else:
             value = secrets.token_urlsafe(32)
-        flags = os.O_WRONLY | os.O_CREAT
-        flags |= os.O_EXCL if args.command == 'new' and not args.force else os.O_TRUNC
-        fd = os.open(path, flags, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            if os.name == 'posix':
-                os.fchmod(f.fileno(), 0o600)
-            f.write(value + '\n')
+        fd, temp = tempfile.mkstemp(dir=directory, prefix='.secret-')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as f:
+                if os.name == 'posix':
+                    os.fchmod(f.fileno(), 0o600)
+                f.write(value + '\n')
+                f.flush()
+                os.fsync(f.fileno())
+            if args.command == 'new' and not args.force:
+                os.link(temp, path)
+            else:
+                os.replace(temp, path)
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
         print(path)
         return 0
     except (OSError, EOFError):

@@ -50,7 +50,7 @@ def _row(row):
     if row is None:
         return None
     result = dict(row)
-    result['event'] = json.loads(result['event_json'])
+    result['event'] = json.loads(result.pop('event_json'))
     return result
 
 def get(row_id):
@@ -70,7 +70,41 @@ def list_events(only_pending=True, limit=50, source=None):
 
 def history(source, sender, limit=100):
     with connect() as conn:
-        return [_row(r) for r in conn.execute('SELECT * FROM events WHERE source=? AND sender=? ORDER BY id LIMIT ?', (source, str(sender), limit))]
+        rows = conn.execute('SELECT * FROM events WHERE source=? AND sender=? ORDER BY id DESC LIMIT ?', (source, str(sender), limit)).fetchall()
+        return [_row(r) for r in reversed(rows)]
+
+
+def conversation(row):
+    event = row['event']
+    if row['kind'] == 'telegram':
+        value = event.get('chatId')
+        return ('telegram', str(value)) if value is not None and value != '' else None
+    if row['kind'] == 'discord':
+        value = event.get('channelId')
+        return ('discord', str(value)) if value is not None and value != '' else None
+    if row['kind'] == 'line':
+        kind = event.get('sourceType')
+        field = {'user': 'userId', 'group': 'groupId', 'room': 'roomId'}.get(kind)
+        value = event.get(field) if field else None
+        return ('line', kind, str(value)) if value else None
+    return None
+
+
+def history_like(source, sender, like, limit=100):
+    with connect() as conn:
+        reference = _row(conn.execute('SELECT * FROM events WHERE id=? AND source=? AND sender=?', (like, source, str(sender))).fetchone())
+        if reference is None:
+            raise ValueError('unknown row')
+        target = conversation(reference)
+        matches, unknown = [], 0
+        for raw in conn.execute('SELECT * FROM events WHERE source=? AND sender=? ORDER BY id DESC', (source, str(sender))):
+            row = _row(raw)
+            current = conversation(row)
+            if current is None:
+                unknown += 1
+            elif target is not None and current == target and len(matches) < max(0, limit):
+                matches.append(row)
+        return list(reversed(matches)), unknown
 
 def mark_handled(row_id):
     with connect() as conn:
@@ -85,6 +119,9 @@ def list_waiting():
     with connect() as conn:
         return [dict(r) for r in conn.execute('SELECT * FROM waiting ORDER BY first_seen,source,sender')]
 
-def remove_waiting(source, sender):
-    with connect() as conn:
+def remove_waiting(source, sender, conn=None):
+    if conn is not None:
         conn.execute('DELETE FROM waiting WHERE source=? AND sender=?', (source, str(sender)))
+    else:
+        with connect() as conn:
+            conn.execute('DELETE FROM waiting WHERE source=? AND sender=?', (source, str(sender)))

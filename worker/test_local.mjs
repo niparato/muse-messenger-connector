@@ -185,6 +185,20 @@ try {
   check('pending too many sources', r.status === 400);
   await post('/ack', JSON.stringify({keys:all.map(x=>x.key)}), auth);
   check('ack all', (await (await get('/pending', auth)).json()).length === 0);
+  const group = JSON.stringify({events:[{type:'message',timestamp:1700000000000,source:{type:'group',groupId:'G1',userId:'U1'},message:{type:'text',id:'9',text:'x'}},{type:'message',timestamp:1700000000000,source:{type:'user',userId:'U1'},message:{type:'text',id:'10',text:'x'}}]});
+  await post('/in/line', group, {'X-Line-Signature':sign(group)});
+  const edit = JSON.stringify({update_id:200,edited_message:{message_id:1,date:10,edit_date:20,chat:{id:7},from:{id:8},text:'edited'}});
+  await post('/in/tg', edit, th);
+  await signed({type:2,id:'125',application_id:'456',token:'example',user:{id:'789'},data:{name:'muse',options:[{name:'sub',options:[{name:'other',value:'other'},{name:'text',value:'nested'}]}]}});
+  const changed = await (await get('/pending', auth)).json();
+  const groupEvent = changed.find(x => x.key === 'line:m_9')?.event;
+  check('LINE conversation fields', groupEvent?.sourceType === 'group' && groupEvent?.groupId === 'G1');
+  check('numeric key ordering', changed.filter(x => x.source === 'line').map(x => x.key).join() === 'line:m_9,line:m_10');
+  const linePage = await (await get('/pending?sources=line', auth)).json();
+  check('filtered numeric key ordering', linePage.map(x => x.key).join() === 'line:m_9,line:m_10');
+  check('telegram edit timestamp', changed.find(x => x.key === 'tg:u_200')?.event.timestamp === 20000);
+  check('discord nested options', changed.find(x => x.key === 'discord:i_125')?.event.text === 'nested');
+  await post('/ack', JSON.stringify({keys:changed.map(x=>x.key)}), auth);
   r = await get("/nope");
   check("unknown path -> 404", r.status === 404, String(r.status));
 } catch (e) {

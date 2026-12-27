@@ -135,9 +135,9 @@ class InboundTest(unittest.TestCase):
         self.assertEqual(len(store.list_events()), 2)
         self.assertEqual(len(store.list_waiting()), 3)
         ack = next((x for x in Stub.calls if x[1] == '/ack'))[2]['keys']
-        self.assertIn('g', ack)  # an unknown source is dropped so it cannot block the queue
-        self.assertEqual(len(ack), 6)
-        self.assertIn('dropping event from a source this config does not know', out)
+        self.assertNotIn('g', ack)  # an unrequested source is left in the Worker
+        self.assertEqual(len(ack), 5)
+        self.assertIn('skipped=1', out)
         deny = [x for x in Stub.calls if x[0] == 'PATCH' and x[1].endswith('/messages/@original')]
         self.assertEqual(len(deny), 1)
         self.assertEqual(deny[0][2]['allowed_mentions'], {'parse': []})

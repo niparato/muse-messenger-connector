@@ -8,9 +8,11 @@ VM の `~/workspace/messenger/app/` に置くファイルの説明です。置�
 |---|---|
 | `poller.py` | `python3 poller.py` で取得、保存、ack |
 | `store.py` | ローカル SQLite の保存処理 |
-| `queue_tool.py` | `list`、`pending-json`、`show <id>`、`history <source> <sender>`、`mark <id>`、`waiting`、`stats`、`allow`・`deny`・`owner <source> <sender>` |
+| `queue_tool.py` | `list`、`pending-json`、`show <id>`、`history <source> <sender> [--like <id>]`、`mark <id>`、`waiting`、`stats`、`allow`・`deny`・`owner <source> <sender>` |
 | `hook_check.py` | Hook 用に新着を調べる。`--commit` で起動済みを記録 |
 | `secrets_tool.py` | `new <name> [--force]`、`read <name>`、`path <name>`、`exists <name>` |
+
+`history` は新しい順に選んだ最大 `--limit` 件を古い順に出します。`--like <id>` を付けると、その行と同じ会話に絞り、会話が分からない古い行の数を最後に出します。
 
 返事は、リポジトリの `custom.line-bot`・`custom.telegram-bot`・`custom.discord-bot` のコネクターで送ります。
 
